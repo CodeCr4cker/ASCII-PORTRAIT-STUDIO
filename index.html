@@ -1,0 +1,1666 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="description" content="Turn any photo into a living ASCII character portrait with blinking eyes, drifting hair and live controls. Processed locally in your browser." />
+  <meta name="theme-color" content="#040405" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2339ff88'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Orbitron:wght@600;700;800&display=swap" rel="stylesheet" />
+  <title>Animated ASCII Portrait Studio</title>
+  <style>
+:root {
+  color-scheme: dark;
+  --bg: #040405;
+  --text: #e8ecef;
+  --muted: #8b949e;
+  --line: rgba(255, 255, 255, 0.08);
+  --glass: rgba(255, 255, 255, 0.035);
+  --neon: #39ff88;
+  --blue: #3d8bff;
+  --cyan: #5ff5ff;
+  --radius: 22px;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --display: "Orbitron", "Eurostile", "Arial Black", system-ui, sans-serif;
+  --sans: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Courier New", monospace;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { scroll-behavior: smooth; scroll-padding-top: 84px; -webkit-text-size-adjust: 100%; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.6 var(--sans);
+  min-height: 100vh;
+  overflow-x: hidden;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+img { display: block; max-width: 100%; }
+a { color: inherit; }
+button, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; border-radius: 8px; }
+::selection { background: rgba(57, 255, 136, 0.35); }
+.wrap { width: min(1180px, 92vw); margin-inline: auto; }
+
+/* ---------- Background: grid, aurora and floating sparks ---------- */
+.fx { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+.fx .grid {
+  position: absolute; inset: -60px;
+  background-image:
+    linear-gradient(rgba(57, 255, 136, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(57, 255, 136, 0.06) 1px, transparent 1px);
+  background-size: 56px 56px;
+  -webkit-mask-image: radial-gradient(ellipse at 50% 25%, #000 15%, transparent 75%);
+          mask-image: radial-gradient(ellipse at 50% 25%, #000 15%, transparent 75%);
+  animation: gridDrift 32s linear infinite;
+}
+.aurora {
+  position: absolute; border-radius: 50%; filter: blur(90px); opacity: 0.26;
+  width: 60vmax; height: 60vmax;
+  animation: drift 24s ease-in-out infinite;
+  will-change: transform;
+}
+.aurora.a { background: radial-gradient(circle, var(--neon), transparent 65%); top: -22vmax; left: -16vmax; }
+.aurora.b { background: radial-gradient(circle, var(--blue), transparent 65%); bottom: -26vmax; right: -20vmax; animation-delay: -8s; }
+.aurora.c { background: radial-gradient(circle, var(--cyan), transparent 65%); top: 38%; left: 42%; width: 40vmax; height: 40vmax; opacity: 0.12; animation-delay: -14s; }
+.spark {
+  position: absolute; width: var(--s); height: var(--s); border-radius: 50%;
+  background: var(--neon); box-shadow: 0 0 8px var(--neon); opacity: 0;
+  animation: spark var(--d) ease-in-out var(--delay) infinite;
+}
+@keyframes gridDrift { to { transform: translate3d(56px, 56px, 0); } }
+@keyframes drift {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(4vmax, 3vmax, 0) scale(1.08); }
+}
+@keyframes spark {
+  0%, 100% { opacity: 0; transform: translate3d(0, 0, 0); }
+  20%, 80% { opacity: 0.8; }
+  50% { transform: translate3d(0, -40px, 0); }
+}
+@keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.8); } }
+@keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+@keyframes wordIn { to { opacity: 1; transform: none; filter: none; } }
+@keyframes march { to { stroke-dashoffset: -18; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes toastIn { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+/* ---------- Navigation ---------- */
+.nav {
+  position: sticky; top: 0; z-index: 50;
+  background: rgba(4, 4, 5, 0.55);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  border-bottom: 1px solid var(--line);
+}
+.nav .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 64px; }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font: 700 12px/1 var(--display); letter-spacing: 0.18em; white-space: nowrap; }
+.brand i { width: 10px; height: 10px; border-radius: 3px; background: var(--neon); box-shadow: 0 0 12px var(--neon); animation: pulse 2.4s ease-in-out infinite; }
+.nav nav { display: flex; gap: 26px; font-size: 14px; color: var(--muted); }
+.nav nav a { text-decoration: none; transition: color 0.2s; }
+.nav nav a:hover { color: var(--text); }
+@media (max-width: 860px) { .nav nav { display: none; } }
+
+/* ---------- Buttons ---------- */
+.btn {
+  position: relative; overflow: hidden;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 46px; padding: 0 24px; border-radius: 999px;
+  border: 1px solid rgba(57, 255, 136, 0.45);
+  background: rgba(57, 255, 136, 0.06);
+  font: 600 14px/1 var(--sans); letter-spacing: 0.02em;
+  text-decoration: none; cursor: pointer; user-select: none;
+  transition: transform 0.25s var(--ease), box-shadow 0.25s, background 0.25s, border-color 0.25s, color 0.25s;
+}
+.btn::after {
+  content: ""; position: absolute; top: 0; left: -75%; width: 50%; height: 100%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  transform: skewX(-20deg); transition: left 0.6s var(--ease); pointer-events: none;
+}
+.btn:not(:disabled):hover {
+  border-color: var(--neon);
+  box-shadow: 0 0 22px rgba(57, 255, 136, 0.35), inset 0 0 14px rgba(57, 255, 136, 0.12);
+  transform: translateY(-1px) scale(1.02);
+}
+.btn:not(:disabled):hover::after { left: 125%; }
+.btn:not(:disabled):active { transform: scale(0.97); }
+.btn.primary {
+  background: linear-gradient(135deg, var(--neon), #22e6c9 55%, var(--blue));
+  border-color: transparent; color: #03140a; font-weight: 700;
+  box-shadow: 0 0 26px rgba(57, 255, 136, 0.3);
+}
+.btn.primary:not(:disabled):hover { color: #03140a; box-shadow: 0 0 36px rgba(57, 255, 136, 0.55); }
+.btn.ghost { background: transparent; border-color: var(--line); }
+.btn.ghost:not(:disabled):hover { border-color: var(--cyan); color: var(--cyan); box-shadow: 0 0 18px rgba(95, 245, 255, 0.25); }
+.btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.btn.small { min-height: 38px; padding: 0 16px; font-size: 13px; }
+
+/* ---------- Hero ---------- */
+.hero { position: relative; min-height: 80vh; min-height: 80svh; display: flex; align-items: center; padding: 48px 0 72px; }
+.hero .wrap { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 56px; align-items: center; }
+.eyebrow {
+  display: inline-flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--glass);
+  font: 600 12px/1 var(--sans); letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted);
+}
+.eyebrow .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--neon); box-shadow: 0 0 10px var(--neon); animation: pulse 1.8s ease-in-out infinite; }
+h1 {
+  font: 800 clamp(38px, 5.6vw, 72px)/1.04 var(--display);
+  letter-spacing: -0.01em; margin: 24px 0 22px;
+}
+h1 .word {
+  display: inline-block; opacity: 0; transform: translateY(0.45em); filter: blur(6px);
+  animation: wordIn 0.9s var(--ease) forwards;
+  animation-delay: calc(0.15s + var(--i) * 0.09s);
+}
+h1 .g {
+  background: linear-gradient(100deg, var(--neon) 0%, var(--cyan) 50%, var(--blue) 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.lead { font-size: clamp(16px, 1.6vw, 19px); color: var(--muted); max-width: 52ch; }
+.cta { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 34px; }
+.privacy {
+  margin-top: 28px; display: inline-flex; align-items: center; gap: 10px;
+  padding: 10px 14px; border-radius: 14px; font-size: 14px; color: var(--muted);
+  background: rgba(57, 255, 136, 0.05); border: 1px dashed rgba(57, 255, 136, 0.28);
+}
+.privacy svg { color: var(--neon); flex: none; }
+.hero-visual {
+  position: relative; border-radius: var(--radius); padding: clamp(18px, 3vw, 34px);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.015));
+  border: 1px solid var(--line); backdrop-filter: blur(16px);
+  box-shadow: 0 30px 80px -30px rgba(57, 255, 136, 0.25);
+  animation: bob 7s ease-in-out infinite;
+}
+.hero-visual::before {
+  content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: linear-gradient(120deg, var(--neon), transparent 35%, transparent 65%, var(--blue));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude; opacity: 0.6;
+}
+#hero-ascii {
+  display: block; width: max-content; margin: 0 auto;
+  font: 600 clamp(6px, 1.2vw + 3px, 11px)/1.02 var(--mono);
+  color: var(--neon); text-shadow: 0 0 6px rgba(57, 255, 136, 0.55);
+  white-space: pre; user-select: none;
+}
+.hero-meta { display: flex; justify-content: space-between; margin-top: 16px; font: 12px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+
+/* ---------- Sections ---------- */
+section { position: relative; padding: clamp(72px, 10vw, 120px) 0; }
+.kicker { font: 600 12px/1 var(--sans); letter-spacing: 0.2em; text-transform: uppercase; color: var(--neon); }
+h2 { font: 700 clamp(28px, 3.6vw, 44px)/1.15 var(--display); margin: 16px 0 14px; }
+.sub { color: var(--muted); max-width: 62ch; font-size: 17px; }
+.section-head { margin-bottom: 48px; }
+[data-reveal] { opacity: 0; transform: translateY(26px); transition: opacity 0.9s var(--ease), transform 0.9s var(--ease); }
+[data-reveal].is-in { opacity: 1; transform: none; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.card {
+  position: relative; padding: 28px; border-radius: var(--radius);
+  background: var(--glass); border: 1px solid var(--line);
+  backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%);
+  transition: border-color 0.35s, transform 0.35s var(--ease), box-shadow 0.35s;
+}
+.card:hover { border-color: rgba(57, 255, 136, 0.35); transform: translateY(-4px); box-shadow: 0 20px 50px -24px rgba(57, 255, 136, 0.35); }
+.ico {
+  width: 44px; height: 44px; border-radius: 12px; margin-bottom: 18px;
+  display: grid; place-items: center; color: var(--neon);
+  background: rgba(57, 255, 136, 0.08); border: 1px solid rgba(57, 255, 136, 0.25);
+}
+.card h3 { font: 600 18px/1.3 var(--sans); margin-bottom: 8px; }
+.card p { color: var(--muted); font-size: 15px; }
+.step b { display: block; font: 800 34px/1 var(--display); color: var(--neon); text-shadow: 0 0 18px rgba(57, 255, 136, 0.45); margin-bottom: 18px; }
+
+/* ---------- Studio ---------- */
+#studio { padding-top: 40px; }
+.drop {
+  position: relative; min-height: 340px; border-radius: 24px;
+  display: grid; place-items: center; text-align: center; padding: 40px 24px; cursor: pointer; outline: none;
+  background: radial-gradient(ellipse at center, rgba(57, 255, 136, 0.06), transparent 70%), var(--glass);
+  transition: transform 0.35s var(--ease), box-shadow 0.35s, background 0.35s;
+}
+.drop:hover, .drop:focus-visible, .drop.is-dragging {
+  box-shadow: 0 0 40px rgba(57, 255, 136, 0.18), inset 0 0 40px rgba(57, 255, 136, 0.06);
+  transform: scale(1.005);
+}
+.drop:focus-visible { outline: 2px solid var(--cyan); outline-offset: 4px; }
+.drop .frame { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.drop .edge {
+  fill: none; stroke: var(--neon); stroke-width: 1.5; stroke-dasharray: 10 8; opacity: 0.6;
+  width: calc(100% - 2px); height: calc(100% - 2px);
+  filter: drop-shadow(0 0 4px rgba(57, 255, 136, 0.8));
+  animation: march 1.2s linear infinite;
+}
+.drop.is-dragging .edge { stroke-dasharray: none; stroke-width: 2.5; opacity: 1; animation: none; }
+.drop-inner { display: grid; justify-items: center; gap: 12px; }
+.up-icon {
+  width: 84px; height: 84px; margin-bottom: 8px; border-radius: 24px;
+  display: grid; place-items: center; color: var(--neon);
+  background: rgba(57, 255, 136, 0.08); border: 1px solid rgba(57, 255, 136, 0.3);
+  animation: bob 3.2s ease-in-out infinite;
+}
+.drop h3 { font: 700 22px/1.2 var(--display); }
+.drop p { color: var(--muted); }
+.formats { font: 12px/1 var(--mono); letter-spacing: 0.12em; color: var(--cyan); margin-top: 6px; }
+.local { font-size: 13px; color: var(--muted); opacity: 0.8; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
+
+.workspace { margin-top: 28px; display: grid; gap: 20px; }
+.ws-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.compare { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.6fr); gap: 20px; align-items: stretch; }
+.panel {
+  position: relative; border-radius: var(--radius); overflow: hidden;
+  background: var(--glass); border: 1px solid var(--line); backdrop-filter: blur(14px);
+}
+.panel-label {
+  position: absolute; top: 14px; left: 14px; z-index: 2; padding: 7px 11px; border-radius: 999px;
+  background: rgba(0, 0, 0, 0.6); border: 1px solid var(--line);
+  font: 600 11px/1 var(--sans); letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted);
+}
+.panel.orig { display: flex; align-items: center; justify-content: center; min-height: 340px; padding: 56px 18px 18px; }
+.panel.orig img {
+  width: 100%; max-height: min(62vh, 560px); object-fit: contain; border-radius: 14px;
+  opacity: 0; transform: scale(0.98); transition: opacity 0.6s var(--ease), transform 0.6s var(--ease);
+}
+.panel.orig img.show { opacity: 1; transform: none; }
+.stage-host { position: relative; width: 100%; height: min(66vh, 640px); min-height: 340px; background: #050505; overflow: hidden; }
+.stage-host[data-theme="paper"] { background: #f2f2f2; }
+.stage-host canvas { position: absolute; left: 0; top: 0; display: block; cursor: crosshair; touch-action: pan-y; }
+#loading {
+  position: absolute; inset: 0; z-index: 3; display: grid; place-content: center; justify-items: center; gap: 16px;
+  background: rgba(3, 3, 4, 0.72); backdrop-filter: blur(6px);
+  font: 600 13px/1 var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--neon);
+}
+.spinner {
+  width: 44px; height: 44px; border-radius: 50%;
+  border: 2px solid rgba(57, 255, 136, 0.15); border-top-color: var(--neon);
+  box-shadow: 0 0 18px rgba(57, 255, 136, 0.3); animation: spin 0.9s linear infinite;
+}
+
+.controls {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 22px 24px;
+  padding: 24px; border-radius: var(--radius); background: var(--glass); border: 1px solid var(--line); backdrop-filter: blur(14px);
+}
+.ctrl { display: grid; gap: 10px; align-content: start; }
+.ctrl-wide { grid-column: 1 / -1; }
+.ctrl-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font: 600 14px/1.2 var(--sans); }
+.ctrl-head output { font: 500 12px/1 var(--mono); color: var(--neon); white-space: nowrap; }
+.ctrl-title { font: 600 11px/1 var(--sans); letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+.hint { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 26px; background: transparent; cursor: pointer; }
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 4px;
+  background: linear-gradient(90deg, var(--neon) var(--p, 50%), rgba(255, 255, 255, 0.12) var(--p, 50%));
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 18px; height: 18px; margin-top: -7px; border-radius: 50%;
+  background: #fff; border: 3px solid var(--neon); box-shadow: 0 0 12px rgba(57, 255, 136, 0.7);
+  transition: transform 0.2s;
+}
+input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.15); }
+input[type="range"]::-moz-range-track { height: 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.12); }
+input[type="range"]::-moz-range-progress { height: 4px; border-radius: 4px; background: var(--neon); }
+input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 3px solid var(--neon); }
+.seg {
+  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 4px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line);
+}
+.seg button {
+  border: 0; background: transparent; color: var(--muted); cursor: pointer;
+  font: 600 13px/1 var(--sans); padding: 10px 12px; border-radius: 999px;
+  transition: background 0.25s, color 0.25s, box-shadow 0.25s;
+}
+.seg button:hover { color: var(--text); }
+.seg button[aria-pressed="true"] { background: linear-gradient(135deg, var(--neon), var(--cyan)); color: #03140a; box-shadow: 0 0 16px rgba(57, 255, 136, 0.35); }
+select {
+  width: 100%; padding: 11px 14px; border-radius: 12px; cursor: pointer;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); font: 500 14px var(--sans);
+}
+select:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+/* ---------- Toast ---------- */
+#toast {
+  position: fixed; left: 50%; bottom: 24px; z-index: 100; transform: translateX(-50%);
+  max-width: min(640px, 92vw); padding: 14px 18px; border-radius: 14px;
+  background: rgba(10, 12, 14, 0.84); backdrop-filter: blur(14px);
+  border: 1px solid rgba(57, 255, 136, 0.3); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+  font: 14px/1.55 var(--sans); animation: toastIn 0.5s var(--ease);
+}
+#toast pre {
+  margin-top: 10px; padding: 10px; border-radius: 8px; background: #000; color: var(--neon);
+  font: 12px/1.5 var(--mono); white-space: pre-wrap; user-select: text; overflow: auto; max-height: 40vh;
+}
+
+/* ---------- Features, customise, privacy, FAQ ---------- */
+.privacy-block {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 36px; align-items: center;
+  padding: clamp(28px, 4vw, 52px); border-radius: 28px; border: 1px solid var(--line);
+  background: radial-gradient(ellipse at 0 0, rgba(57, 255, 136, 0.12), transparent 55%), var(--glass);
+}
+.checks { list-style: none; display: grid; gap: 14px; }
+.checks li { display: flex; gap: 12px; color: var(--muted); }
+.checks li::before { content: "✓"; flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; color: #03140a; background: var(--neon); box-shadow: 0 0 12px rgba(57, 255, 136, 0.5); }
+.faq { max-width: 860px; margin-inline: auto; }
+.faq details { border-bottom: 1px solid var(--line); }
+.faq details:first-child { border-top: 1px solid var(--line); }
+.faq summary {
+  list-style: none; cursor: pointer; padding: 22px 0; display: flex; justify-content: space-between; align-items: center; gap: 20px;
+  font: 600 17px/1.4 var(--sans); transition: color 0.2s;
+}
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary:hover { color: var(--neon); }
+.faq summary::after {
+  content: "+"; flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+  border: 1px solid rgba(57, 255, 136, 0.35); color: var(--neon); transition: transform 0.35s var(--ease), background 0.3s;
+}
+.faq details[open] summary::after { transform: rotate(45deg); background: rgba(57, 255, 136, 0.1); }
+.faq .answer { padding: 0 0 24px; color: var(--muted); max-width: 70ch; }
+footer { border-top: 1px solid var(--line); padding: 40px 0 48px; color: var(--muted); font-size: 14px; }
+footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 18px; }
+footer nav { display: flex; flex-wrap: wrap; gap: 22px; }
+footer a { text-decoration: none; transition: color 0.2s; }
+footer a:hover { color: var(--text); }
+
+/* ---------- Responsive ---------- */
+@media (max-width: 980px) {
+  .hero .wrap { grid-template-columns: 1fr; gap: 44px; }
+  .hero { min-height: auto; padding-top: 36px; }
+  .grid3 { grid-template-columns: 1fr 1fr; }
+  .compare { grid-template-columns: 1fr; }
+  .panel.orig { min-height: 0; }
+  .panel.orig img { max-height: 46vh; }
+  .privacy-block { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .grid3 { grid-template-columns: 1fr; }
+  .cta .btn { flex: 1 1 100%; }
+  .stage-host { height: 62vh; min-height: 300px; }
+  .controls { padding: 16px; gap: 20px 16px; }
+  .drop { min-height: 300px; padding: 32px 18px; }
+  .up-icon { width: 72px; height: 72px; }
+  .section-head { margin-bottom: 36px; }
+  input[type="range"] { height: 34px; }
+  .btn { min-height: 48px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  [data-reveal] { opacity: 1; transform: none; }
+  h1 .word { opacity: 1; transform: none; filter: none; }
+}
+  </style>
+</head>
+<body>
+  <div class="fx" aria-hidden="true">
+    <div class="grid"></div>
+    <div class="aurora a"></div>
+    <div class="aurora b"></div>
+    <div class="aurora c"></div>
+    <div id="sparks"></div>
+  </div>
+
+  <header class="nav">
+    <div class="wrap">
+      <a class="brand" href="#top"><i aria-hidden="true"></i>ASCII PORTRAIT STUDIO</a>
+      <nav aria-label="Primary">
+        <a href="#how">How it works</a>
+        <a href="#features">Features</a>
+        <a href="#customize">Customize</a>
+        <a href="#privacy">Privacy</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <a class="btn small primary" href="#studio">Open studio</a>
+    </div>
+  </header>
+
+  <main>
+    <!-- ================= HERO ================= -->
+    <section class="hero" id="top">
+      <div class="wrap">
+        <div class="hero-copy">
+          <span class="eyebrow" data-reveal><span class="dot" aria-hidden="true"></span>Live ASCII portraits</span>
+          <h1 aria-label="Turn Pixels Into Living Art."><span aria-hidden="true"><span class="word" style="--i:0">Turn</span> <span class="word" style="--i:1">Pixels</span> <span class="word" style="--i:2">Into</span> <span class="word g" style="--i:3">Living</span> <span class="word g" style="--i:4">Art.</span></span></h1>
+          <p class="lead" data-reveal>Turn any photo into a living character portrait. Watch it blink, breathe and follow your cursor, then tune every detail and save the frame you love.</p>
+          <div class="cta" data-reveal>
+            <a class="btn primary" href="#studio">Create Your Portrait</a>
+            <a class="btn ghost" href="#features">Explore Features</a>
+          </div>
+          <p class="privacy" data-reveal>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+            <span>100% Local Processing – Your Photos Never Leave Your Device.</span>
+          </p>
+        </div>
+        <figure class="hero-visual" data-reveal>
+          <pre id="hero-ascii" aria-label="Animated ASCII preview of a portrait"></pre>
+          <figcaption class="hero-meta"><span>Live preview</span><span>Rendered in your browser</span></figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- ================= STUDIO ================= -->
+    <section id="studio">
+      <div class="wrap">
+        <div class="section-head" data-reveal>
+          <span class="kicker">The studio</span>
+          <h2>Your portrait workspace</h2>
+          <p class="sub">Choose a photo and watch it turn into characters. Everything runs on this device, and the controls below reshape the portrait as you move them.</p>
+        </div>
+
+        <div id="welcome" class="drop" role="button" tabindex="0" aria-label="Choose a photo to convert" data-reveal>
+          <svg class="frame" aria-hidden="true" preserveAspectRatio="none"><rect class="edge" x="1" y="1" rx="22" ry="22" /></svg>
+          <div class="drop-inner">
+            <div class="up-icon" aria-hidden="true">
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m6.5 9.5 5.5-5.5 5.5 5.5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+            </div>
+            <h3>Drop a photo here</h3>
+            <p>or click to choose one from your device</p>
+            <span class="formats">JPG · PNG · WEBP · GIF</span>
+            <span class="local">Processed locally. Nothing is uploaded.</span>
+          </div>
+        </div>
+        <input id="picker" type="file" accept="image/*" hidden />
+
+        <div id="workspace" class="workspace" hidden>
+          <div class="ws-top">
+            <span class="ctrl-title">Workspace</span>
+            <div class="btn-row">
+              <button class="btn small" id="replace" type="button">Replace photo</button>
+              <button class="btn small ghost" id="remove" type="button">Remove</button>
+            </div>
+          </div>
+
+          <div class="compare">
+            <figure class="panel orig">
+              <span class="panel-label">Original</span>
+              <img id="original" alt="Your original photo" />
+            </figure>
+            <figure class="panel ascii">
+              <span class="panel-label">ASCII output</span>
+              <div id="stage-host" class="stage-host" data-theme="dark">
+                <canvas id="portrait" aria-label="An animated portrait drawn with ASCII characters"></canvas>
+              </div>
+              <div id="loading" hidden><div class="spinner" aria-hidden="true"></div><span>Rendering characters…</span></div>
+            </figure>
+          </div>
+
+          <div class="controls">
+            <div class="ctrl">
+              <label class="ctrl-head" for="res">Detail <output data-out="res"></output></label>
+              <input id="res" type="range" min="1" max="10" step="1" value="8" />
+              <p class="hint">Finer characters reveal more of the face.</p>
+            </div>
+            <div class="ctrl">
+              <label class="ctrl-head" for="density">Character density <output data-out="density"></output></label>
+              <input id="density" type="range" min="0.4" max="1.8" step="0.05" value="1" />
+              <p class="hint">How heavy each character feels.</p>
+            </div>
+            <div class="ctrl">
+              <label class="ctrl-head" for="bright">Brightness <output data-out="bright"></output></label>
+              <input id="bright" type="range" min="-0.3" max="0.3" step="0.01" value="0" />
+              <p class="hint">Lift or deepen the overall tone.</p>
+            </div>
+            <div class="ctrl">
+              <label class="ctrl-head" for="contrast">Contrast <output data-out="contrast"></output></label>
+              <input id="contrast" type="range" min="0.5" max="2" step="0.01" value="1" />
+              <p class="hint">Separate shadows from highlights.</p>
+            </div>
+            <div class="ctrl">
+              <span class="ctrl-head">Colour mode</span>
+              <div class="seg" role="group" aria-label="Colour mode">
+                <button type="button" data-color="color" aria-pressed="true">Colour</button>
+                <button type="button" data-color="mono" aria-pressed="false">Mono</button>
+              </div>
+              <p class="hint">Mono gives a neon-green character portrait.</p>
+            </div>
+            <div class="ctrl">
+              <span class="ctrl-head">Background</span>
+              <div class="seg" role="group" aria-label="Background">
+                <button type="button" data-bg="dark" aria-pressed="true">Dark</button>
+                <button type="button" data-bg="paper" aria-pressed="false">Paper</button>
+              </div>
+              <p class="hint">Press T to switch at any time.</p>
+            </div>
+            <div class="ctrl">
+              <label class="ctrl-head" for="charset">Character set</label>
+              <select id="charset">
+                <option value="classic">Classic</option>
+                <option value="minimal">Minimal</option>
+                <option value="blocks">Blocks</option>
+                <option value="dots">Dots</option>
+                <option value="binary">Binary</option>
+              </select>
+              <p class="hint">Changes the texture of the whole portrait.</p>
+            </div>
+            <div class="ctrl">
+              <label class="ctrl-head" for="speed">Animation speed <output data-out="speed"></output></label>
+              <input id="speed" type="range" min="0" max="2" step="0.05" value="1" />
+              <p class="hint">Slow it down, speed it up, or pause.</p>
+            </div>
+            <div class="ctrl ctrl-wide">
+              <span class="ctrl-head">Actions</span>
+              <div class="btn-row">
+                <button class="btn small" id="calib" type="button">Set up eyes (C)</button>
+                <button class="btn small ghost" id="reset" type="button">Restart (R)</button>
+                <button class="btn small ghost" id="save" type="button">Save PNG (S)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= HOW IT WORKS ================= -->
+    <section id="how">
+      <div class="wrap">
+        <div class="section-head" data-reveal>
+          <span class="kicker">How it works</span>
+          <h2>Three steps to a living portrait</h2>
+        </div>
+        <div class="grid3">
+          <article class="card step" data-reveal><b>01</b><h3>Choose a photo</h3><p>Drop in any portrait. It is read straight into your browser, and nothing is sent anywhere.</p></article>
+          <article class="card step" data-reveal><b>02</b><h3>Set up the eyes</h3><p>Press C and click both eyes and the chin. That switches on blinking and eyes that follow your cursor.</p></article>
+          <article class="card step" data-reveal><b>03</b><h3>Tune and export</h3><p>Adjust detail, density, tone and colour, then save the current frame as a PNG.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= FEATURES ================= -->
+    <section id="features">
+      <div class="wrap">
+        <div class="section-head" data-reveal>
+          <span class="kicker">Features</span>
+          <h2>Built to feel alive</h2>
+          <p class="sub">Every detail is drawn frame by frame, so the portrait breathes, reacts and settles like something you can almost touch.</p>
+        </div>
+        <div class="grid3">
+          <article class="card" data-reveal>
+            <div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 12c2.5-4 5.5-4 8 0s5.5 4 8 0 3-3 4-2"/></svg></div>
+            <h3>Living motion</h3><p>Eyes blink, hair sways in the wind and the whole scene breathes slowly.</p>
+          </article>
+          <article class="card" data-reveal>
+            <div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8" stroke-dasharray="3 4"/></svg></div>
+            <h3>Cursor reactive</h3><p>A soft spotlight follows the pointer, the eyes track it, and every click sends out a ripple.</p>
+          </article>
+          <article class="card" data-reveal>
+            <div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M4 12h10M4 17h13"/></svg></div>
+            <h3>Characters that reveal</h3><p>Each character scrambles, then settles into place, rolling outward from the face.</p>
+          </article>
+          <article class="card" data-reveal>
+            <div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
+            <h3>Fully local</h3><p>Brightness, hair and edges are all read on your device. Nothing leaves the page.</p>
+          </article>
+          <article class="card" data-reveal>
+            <div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15l5-4 4 3 3-2 6 5"/></svg></div>
+            <h3>Cinematic backdrop</h3><p>A drifting ASCII field, a beam of light and film grain frame the portrait.</p>
+          </article>
+          <article class="card" data-reveal>
+            <div class="ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></div>
+            <h3>One-key export</h3><p>Press S to save a PNG of exactly the frame you are looking at.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= CUSTOMIZE ================= -->
+    <section id="customize">
+      <div class="wrap">
+        <div class="section-head" data-reveal>
+          <span class="kicker">Customization</span>
+          <h2>Shape every character</h2>
+          <p class="sub">Each control in the studio updates the portrait live, so you can dial in the look without reloading.</p>
+        </div>
+        <div class="grid3">
+          <article class="card" data-reveal><h3>Detail</h3><p>From bold, graphic characters to a dense grid with fine facial structure.</p></article>
+          <article class="card" data-reveal><h3>Density</h3><p>Control how heavy the glyphs feel, from whisper-light strokes to solid shapes.</p></article>
+          <article class="card" data-reveal><h3>Brightness and contrast</h3><p>Lift the shadows or deepen them until the face reads the way you want.</p></article>
+          <article class="card" data-reveal><h3>Colour or mono</h3><p>Keep the photo's natural colour, or switch to a neon-green monochrome portrait.</p></article>
+          <article class="card" data-reveal><h3>Character sets</h3><p>Classic, minimal, blocks, dots or binary. Each one changes the portrait's texture.</p></article>
+          <article class="card" data-reveal><h3>Animation speed</h3><p>Slow the motion right down, double it, or pause on a still frame.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= PRIVACY ================= -->
+    <section id="privacy">
+      <div class="wrap">
+        <div class="privacy-block" data-reveal>
+          <div>
+            <span class="kicker">Privacy and security</span>
+            <h2>Your photos stay on your device.</h2>
+            <p class="sub">The portrait is made entirely in your browser. There is no upload step, no server and no account to create.</p>
+          </div>
+          <ul class="checks">
+            <li>Photos are read and drawn inside your browser tab.</li>
+            <li>No uploads, no accounts, no analytics and no backend.</li>
+            <li>Closing the tab clears the photo. Only your light or dark choice is remembered.</li>
+            <li>The only outside request this page makes is for its typefaces, never for your images.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= FAQ ================= -->
+    <section id="faq">
+      <div class="wrap">
+        <div class="section-head" data-reveal style="text-align:center">
+          <span class="kicker">FAQ</span>
+          <h2>Questions, answered</h2>
+        </div>
+        <div class="faq" data-reveal>
+          <details>
+            <summary>Are my photos uploaded anywhere?</summary>
+            <p class="answer">No. The photo is loaded and drawn inside your browser. This page has no backend, so there is nowhere for it to be sent.</p>
+          </details>
+          <details>
+            <summary>Which image formats work?</summary>
+            <p class="answer">Any image your browser can display. JPG, PNG, WEBP and GIF are the common choices. Other types are rejected with a short message.</p>
+          </details>
+          <details>
+            <summary>How do I get blinking and eye-tracking?</summary>
+            <p class="answer">Press Set up eyes, or press C, then click the centre of the left eye, the right eye and the bottom of the chin. The effects start immediately. The page also copies the numbers so you can keep them in the settings block of index.html.</p>
+          </details>
+          <details>
+            <summary>Why does a plain background look best?</summary>
+            <p class="answer">Near-white and transparent areas are treated as empty space, so the portrait separates cleanly from its backdrop. Busy backgrounds still work, but the edges will be less crisp.</p>
+          </details>
+          <details>
+            <summary>Can I save my portrait?</summary>
+            <p class="answer">Yes. Save PNG, or press S, saves the frame you are currently looking at, exactly as it appears on screen.</p>
+          </details>
+          <details>
+            <summary>Does it work on phones and tablets?</summary>
+            <p class="answer">Yes. The studio stacks into a single column on small screens, and taps send out the same ripples as clicks. Very large photos can take a moment to render.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>ASCII Portrait Studio · Processed locally in your browser · © 2026</span>
+      <nav aria-label="Footer">
+        <a href="#how">How it works</a>
+        <a href="#features">Features</a>
+        <a href="#privacy">Privacy</a>
+        <a href="#faq">FAQ</a>
+        <a href="#top">Back to top</a>
+      </nav>
+    </div>
+  </footer>
+
+  <div id="toast" hidden></div>
+
+  <script>
+// Settings for your portrait. All positions are fractions of the photo:
+// x: 0 = left edge, 1 = right edge   y: 0 = top, 1 = bottom.
+//
+// Easiest way to fill these in: choose your photo, press C and click
+// your eyes and chin. The page prints the numbers for you to paste here.
+// Press D any time to see these shapes drawn over your photo.
+window.PORTRAIT_SETTINGS = {
+  // Eye centres and sizes, used for blinking and eyes that follow the cursor.
+  eyes: [
+    { x: 0.40, y: 0.36, w: 0.07, h: 0.04 },
+    { x: 0.56, y: 0.36, w: 0.07, h: 0.04 }
+  ],
+  // Rough face oval (centre and half-size). Dark areas outside it are treated as hair.
+  face: { x: 0.48, y: 0.45, w: 0.16, h: 0.28 },
+  // Which way the wind blows the hair: x 1 = to the right, -1 = to the left; y -0.2 = slightly up.
+  wind: { x: 1, y: -0.2 },
+  // Optional: dark clothing areas (polygons) so they breathe instead of blowing like hair.
+  // Example: [[[0.05, 0.88], [0.20, 0.87], [0.25, 1.0], [0.05, 1.0]]]
+  body: [],
+  // Optional: if a hand is visible, its outline (polygon)...
+  hand: [],
+  // ...and each finger as a line from knuckle to fingertip, e.g. [[0.23, 0.55], [0.26, 0.49], [0.29, 0.46]]
+  fingers: []
+};
+
+// Optional: paste a photo here as a data URL (data:image/jpeg;base64,...).
+// Leave it empty and use the "Choose a photo" button or drag and drop instead.
+window.PORTRAIT_SRC = "";
+  </script>
+
+  <script>
+/*
+ * Animated ASCII Portrait
+ * ---------------------
+ * Turns a photo into ASCII characters on a <canvas> and brings it to life in a
+ * cinematic full-window scene: a camera pull-back reveal, breathing, swaying hair,
+ * blinking eyes that follow your cursor, a drifting ASCII backdrop with a beam
+ * of light, film grain, a soft spotlight under the cursor, and click ripples.
+ *
+ * Plain JavaScript, no libraries, no build step. MIT licensed.
+ */
+(() => {
+  "use strict";
+
+  // ---------- Settings you can tweak ----------
+  // Light → dense. Plain keyboard characters, sorted by how much "ink" they use.
+  let RAMP = "  .:-~=+*?!7%8@0";   // a space means "leave this spot black"
+  const BG_RAMP = " .,:;~-";           // characters for the drifting backdrop
+  const SCRAMBLE = "!<>-_\\/[]{}=+*^?#%@$&01";
+  const FONT = "'Courier New', ui-monospace, Menlo, monospace";
+  const CHAR_ASPECT = 0.6;             // monospace glyph width ÷ height
+  let CHAR_SIZE = 9.5;               // character height in px: smaller = more detail
+  const REVEAL_SECONDS = 3.4;
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const canvas = document.getElementById("portrait");
+  const ctx = canvas.getContext("2d");
+
+  let settings = window.PORTRAIT_SETTINGS || {};
+  let theme = localStorage.getItem("ascii-theme") || "dark"; // "dark" | "paper"
+  let image = null;
+  let cells = [];        // every visible character of the portrait
+  let grid = [];         // grid[row][col] -> cell or null
+  let eyes = [];
+  let cols = 0, rows = 0, cellW = 0, cellH = 0, offsetX = 0, offsetY = 0;
+  let stage = { x: 0, y: 0, w: 0, h: 0 };   // the scene area (the whole window)
+  let bg = { cols: 0, rows: 0, w: 0, h: 0, skip: null };
+  let mouseRadius = 180;
+  let grain = null;
+  let clock = 0, lastNow = null, speed = 1, colorMode = "color";   // animation clock, speed, colour mode
+  const tune = { bright: 0, contrast: 1, density: 1 };             // live tone controls
+  const host = document.getElementById("stage-host");              // the panel the portrait is drawn in
+  const workspace = document.getElementById("workspace");
+  const original = document.getElementById("original");
+  let debug = false;
+
+  // Mouse: raw position, a smoothed position that glides after it, and a 0..1
+  // "presence" that fades in and out so the effect never pops.
+  const mouse = { x: 0, y: 0, sx: 0, sy: 0, active: false, presence: 0 };
+  const gaze = { x: 0, y: 0 };
+  const ripples = [];
+  const dust = Array.from({ length: 90 }, () => ({
+    x: Math.random(), y: Math.random(), s: 0.2 + Math.random() * 0.8, p: Math.random() * 6.28,
+  }));
+
+  // ---------- Helpers ----------
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const easeOut = (x) => 1 - Math.pow(1 - clamp(x, 0, 1), 3);
+  const hash = (a, b, c = 0) => {
+    const s = Math.sin(a * 127.1 + b * 311.7 + c * 74.7) * 43758.5453;
+    return s - Math.floor(s);
+  };
+
+  // Is point (x, y) inside the polygon [[x, y], ...]?
+  const pointInPoly = (x, y, poly) => {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  };
+
+  // ---------- Layout: the portrait framed inside the window ----------
+  function build() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = host.clientWidth, H = host.clientHeight;
+    if (!W || !H) return;   // hidden or not laid out yet
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    canvas.style.width = W + "px"; canvas.style.height = H + "px";
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    stage = { x: 0, y: 0, w: W, h: H };
+    if (!image) return;
+
+    // The scene fills the whole window: no bars or frame, the backdrop runs edge to edge.
+    stage = { x: 0, y: 0, w: W, h: H };
+
+    // Portrait fills the frame height and runs off the bottom edge, like a film close-up.
+    const imgAspect = image.width / image.height;
+    const portraitH = W >= H ? stage.h * (imgAspect > 1 ? 1.0 : 1.1) : Math.min(stage.h * 0.9, (stage.w * 0.96) / imgAspect);
+    rows = clamp(Math.round(portraitH / CHAR_SIZE), 40, 130);   // chunky but detailed characters
+    cols = Math.round((rows * imgAspect) / CHAR_ASPECT);
+    cellH = portraitH / rows; cellW = cellH * CHAR_ASPECT;
+    offsetX = stage.x + (stage.w - cols * cellW) / 2;
+    offsetY = W >= H ? stage.y + stage.h * 0.04 : stage.y + (stage.h - rows * cellH) / 2;
+    mouseRadius = Math.max(100, stage.h * 0.16);
+
+    // Shrink the photo to one pixel per character and read the pixels.
+    const off = document.createElement("canvas");
+    off.width = cols; off.height = rows;
+    const octx = off.getContext("2d", { willReadFrequently: true });
+    octx.imageSmoothingQuality = "high";
+    octx.drawImage(image, 0, 0, cols, rows);
+    const px = octx.getImageData(0, 0, cols, rows).data;
+    const lumAt = (c, r) => {
+      const j = (clamp(r, 0, rows - 1) * cols + clamp(c, 0, cols - 1)) * 4;
+      return (0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2]) / 255;
+    };
+    const localMean = (c, r) => {
+      let sum = 0, n = 0;
+      for (let y = r - 2; y <= r + 2; y++) for (let x = c - 4; x <= c + 4; x++) { sum += lumAt(x, y); n++; }
+      return sum / n;
+    };
+
+    // Background = transparent pixels, plus near-white pixels connected to the
+    // photo's border (flood fill), so plain white backdrops disappear too.
+    const isBackdrop = (c, r) => {
+      const j = (r * cols + c) * 4;
+      if (px[j + 3] < 200) return true;
+      const sat = Math.max(px[j], px[j + 1], px[j + 2]) - Math.min(px[j], px[j + 1], px[j + 2]);
+      return lumAt(c, r) > 0.8 && sat < 30;
+    };
+    const bgMask = new Uint8Array(cols * rows);
+    const stack = [];
+    for (let c = 0; c < cols; c++) stack.push(c, 0, c, rows - 1);
+    for (let r = 0; r < rows; r++) stack.push(0, r, cols - 1, r);
+    while (stack.length) {
+      const r = stack.pop(), c = stack.pop();
+      if (c < 0 || r < 0 || c >= cols || r >= rows || bgMask[r * cols + c] || !isBackdrop(c, r)) continue;
+      bgMask[r * cols + c] = 1;
+      stack.push(c + 1, r, c - 1, r, c, r + 1, c, r - 1);
+    }
+    const bgAt = (c, r) => c < 0 || r < 0 || c >= cols || r >= rows ? r < rows : bgMask[r * cols + c];
+
+    const hand = settings.hand && settings.hand.length > 2 ? settings.hand : null;
+    const fingers = (settings.fingers || []).map((line) => line.map(([x, y]) => [x * cols, y * rows]));
+    // Distance from cell (c, r) to a finger line, plus position along it (0..1).
+    const distToLine = (c, r, pts) => {
+      let best = 1e9, bestU = 0, total = 0, run = 0;
+      for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      for (let i = 1; i < pts.length; i++) {
+        const [ax, ay] = pts[i - 1], [bx, by] = pts[i];
+        const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy, len = Math.sqrt(len2);
+        const k = clamp(((c - ax) * dx + (r - ay) * dy) / len2, 0, 1);
+        const d = Math.hypot((ax + dx * k - c) * CHAR_ASPECT, ay + dy * k - r);
+        if (d < best) { best = d; bestU = (run + k * len) / total; }
+        run += len;
+      }
+      return [best, bestU];
+    };
+
+    const face = settings.face || { x: 0.5, y: 0.35, w: 0.22, h: 0.28 };
+    const fcx = face.x * cols, fcy = face.y * rows;
+    cells = []; grid = Array.from({ length: rows }, () => new Array(cols).fill(null));
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const i = (r * cols + c) * 4;
+        // Skip the background, and trim one cell off its edge to remove halos.
+        if (bgAt(c, r) || bgAt(c - 1, r) || bgAt(c + 1, r) || bgAt(c, r - 1) || bgAt(c, r + 1)) continue;
+        const R = px[i], G = px[i + 1], B = px[i + 2];
+        // Brightness, with local contrast boosted so hair strands and features pop.
+        const base = lumAt(c, r);
+        const detail = base - localMean(c, r);
+        const inHand = hand && pointInPoly(c / cols, r / rows, hand);
+        const lum = clamp(base + detail * 1.6, 0, 1);
+
+        const cell = { c, r, R, G, B, lum };
+        // Face oval distance (1 = on the edge). Hair = darker cells outside the face.
+        const fd = Math.hypot((c - fcx) / (face.w * cols), (r - fcy) / (face.h * rows));
+        const onBody = (settings.body || []).some((poly) => pointInPoly(c / cols, r / rows, poly));
+        cell.hair = fd > 1 && lum < 0.33 && !onBody ? clamp((fd - 1) * 1.4, 0, 1) * smooth(fcy - face.h * rows, rows * 0.7, r) : 0;
+        cell.body = r / rows;   // 0 at the top → 1 at the bottom (used for breathing)
+        // Reveal from the face outwards, with a little randomness.
+        cell.delay = 0.4 + clamp(fd / 3.2, 0, 1) * (REVEAL_SECONDS - 1.2) + hash(c, r) * 0.6;
+        cell.seed = hash(r, c, 7);
+        if (inHand && fingers.length) {
+          // Find the nearest finger line (distance in character heights) and how far along it we are.
+          let d1 = 1e9, d2 = 1e9, best = -1, along = 0;
+          fingers.forEach((line, fi) => {
+            const [d, u] = distToLine(c, r, line);
+            if (d < d1) { d2 = d1; d1 = d; best = fi; along = u; } else if (d < d2) d2 = d;
+          });
+          if (d1 < 2.2) {
+            cell.finger = best;                 // which finger (0 = index)
+            cell.along = along;                 // 0 at the knuckle → 1 at the tip
+            cell.crease = d2 - d1 < 0.6;        // halfway between two fingers = the gap
+            cell.core = d1 < 0.7;               // the middle of the finger
+          }
+        }
+        if (cell.hair) {
+          // Split hair into thin strands that follow the hair's gentle curve.
+          // Every strand gets its own speed, swing and timing so they move independently.
+          const strand = Math.floor((c + Math.sin(r * 0.08) * 2.5) / 1.5);
+          cell.sPhase = hash(strand, 1) * 6.283;
+          cell.sSpeed = 0.6 + hash(strand, 2) * 0.8;
+          // Only some strands catch the wind: about 1 in 4, plus loose strands at the outer
+          // edge on the windward side. The rest stay almost still, like real hair.
+          // (worked out below, once we know which cells are at the edge)
+          cell.strand = strand;
+          cell.windSide = smooth(face.x - 0.05, face.x + 0.3, c / cols);   // 0 = sheltered side
+        }
+        cells.push(cell);
+        grid[r][c] = cell;
+      }
+    }
+
+    // Backdrop grid: bigger, faint characters. Skip spots hidden behind the portrait.
+    bg.h = cellH * 2; bg.w = bg.h * CHAR_ASPECT;
+    bg.cols = Math.ceil(stage.w / bg.w); bg.rows = Math.ceil(stage.h / bg.h);
+    bg.skip = new Uint8Array(bg.cols * bg.rows);
+    for (let r = 0; r < bg.rows; r++) for (let c = 0; c < bg.cols; c++) {
+      const gc = Math.floor((stage.x + (c + 0.5) * bg.w - offsetX) / cellW);
+      const gr = Math.floor((stage.y + (r + 0.5) * bg.h - offsetY) / cellH);
+      if (grid[gr] && grid[gr][gc]) bg.skip[r * bg.cols + c] = 1;
+    }
+
+    // Stretch the tones so the darkest 3% and brightest 3% use the full ramp.
+    const sorted = cells.map((k) => k.lum).sort((a, b) => a - b);
+    const lo = sorted[Math.floor(sorted.length * 0.03)] || 0, hi = sorted[Math.floor(sorted.length * 0.97)] || 1;
+    for (const k of cells) if (!k.hand) k.lum = clamp((k.lum - lo) / (hi - lo || 1), 0, 1);
+
+    // Feather: how many cells each character is from the background (or the photo's edge).
+    // Characters near the edge fade out, so the portrait melts into the backdrop.
+    const FEATHER = Math.round(60 / cellH);   // ~60px soft edge, whatever the character size
+    const dist = new Float32Array(cols * rows).fill(FEATHER);
+    const queue = [];
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      if (bgMask[i]) { dist[i] = 0; queue.push(i); }
+      else {
+        const edge = Math.min(c + 1, cols - c, r + 1, rows - r);   // distance to the photo's border
+        if (edge < FEATHER) { dist[i] = edge; queue.push(i); }
+      }
+    }
+    for (let q = 0; q < queue.length; q++) {
+      const i = queue[q], c = i % cols, r = (i / cols) | 0, d = dist[i] + 1;
+      if (d >= FEATHER) continue;
+      for (const j of [c > 0 ? i - 1 : -1, c < cols - 1 ? i + 1 : -1, r > 0 ? i - cols : -1, r < rows - 1 ? i + cols : -1]) {
+        if (j >= 0 && dist[j] > d) { dist[j] = d; queue.push(j); }
+      }
+    }
+    for (const k of cells) {
+      const f = smooth(0, FEATHER, dist[k.r * cols + k.c]);
+      k.fade = f;
+      if (k.hair) {
+        const loose = f < 0.9;
+        const active = hash(k.strand, 4) > 0.75 || (loose && hash(k.strand, 5) > 0.4);
+        k.sAmp = active ? (0.6 + hash(k.strand, 3) * 0.9) * (0.3 + 0.7 * k.windSide) : 0.08;
+      }
+    }
+
+    addFlyaways();
+    applyTheme();
+    buildEyes();
+  }
+
+  // Flyaway hairs: thin strands that reach out over the photo's white background.
+  // They are only a pixel or two wide, so we look at the photo in finer detail (4×4 samples
+  // per character), measure how much of each background spot is covered by dark hair, and
+  // work out which way the strand runs so it can be drawn as - / | \ .
+  function addFlyaways() {
+    const SUB = 4, w = cols * SUB, h = rows * SUB;
+    const hi = document.createElement("canvas");
+    hi.width = w; hi.height = h;
+    const hctx = hi.getContext("2d", { willReadFrequently: true });
+    hctx.drawImage(image, 0, 0, w, h);
+    const d = hctx.getImageData(0, 0, w, h).data;
+    const dark = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      const j = i * 4;
+      if (d[j + 3] < 128) continue;
+      if ((0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2]) / 255 < 0.8) dark[i] = 1;
+    }
+    const face = settings.face || { x: 0.5 };
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (grid[r][c]) continue;   // already a normal character
+        // Skip spots touching the hair's solid edge, otherwise the edge itself would be traced
+        // as an outline. Real flyaways reach further out than that.
+        let touching = false;
+        for (let y = r - 1; y <= r + 1 && !touching; y++) for (let x = c - 1; x <= c + 1; x++) if (grid[y]?.[x]) { touching = true; break; }
+        if (touching) continue;
+        // How much of this spot is hair, and the average hair colour.
+        let n = 0, R = 0, G = 0, B = 0;
+        for (let y = r * SUB; y < (r + 1) * SUB; y++) for (let x = c * SUB; x < (c + 1) * SUB; x++) {
+          const i = y * w + x;
+          if (dark[i]) { n++; R += d[i * 4]; G += d[i * 4 + 1]; B += d[i * 4 + 2]; }
+        }
+        const cover = n / (SUB * SUB);
+        if (cover < 0.06 || cover > 0.55) continue;   // thin strands only, not solid hair
+        // Direction of the strand: spread of dark samples in a 3×3-character window.
+        let m = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+        for (let y = (r - 1) * SUB; y < (r + 2) * SUB; y++) for (let x = (c - 1) * SUB; x < (c + 2) * SUB; x++) {
+          if (x < 0 || y < 0 || x >= w || y >= h || !dark[y * w + x]) continue;
+          const X = x * CHAR_ASPECT, Y = y;   // undo the narrow character shape
+          m++; sx += X; sy += Y; sxx += X * X; syy += Y * Y; sxy += X * Y;
+        }
+        const mx = sx / m, my = sy / m;
+        const cxx = sxx / m - mx * mx, cyy = syy / m - my * my, cxy = sxy / m - mx * my;
+        const angle = 0.5 * Math.atan2(2 * cxy, cxx - cyy);           // strand direction
+        const spread = Math.sqrt((cxx - cyy) ** 2 + 4 * cxy * cxy) / (cxx + cyy + 1e-6);
+        let ch = "~";
+        if (spread > 0.35) {
+          const a = ((angle % Math.PI) + Math.PI) % Math.PI;          // 0..π, y points down
+          ch = a < Math.PI / 8 || a > (7 * Math.PI) / 8 ? "-" : a < (3 * Math.PI) / 8 ? "\\" : a < (5 * Math.PI) / 8 ? "|" : "/";
+        }
+        const strand = Math.floor((c + Math.sin(r * 0.08) * 2.5) / 1.5);
+        cells.push({
+          c, r, R: R / n, G: G / n, B: B / n, lum: 0.3, wisp: ch,
+          fade: clamp(cover * 2.2, 0.25, 0.85),          // thin strands are faint
+          hair: 1, strand, body: r / rows,
+          sPhase: hash(strand, 1) * 6.283, sSpeed: 0.6 + hash(strand, 2) * 0.8,
+          // Flyaways always catch the wind, more on the windward side.
+          sAmp: (0.7 + hash(strand, 3) * 0.8) * (0.4 + 0.6 * smooth(face.x - 0.05, face.x + 0.3, c / cols)),
+          delay: 0.4 + (REVEAL_SECONDS - 1.2) + hash(c, r) * 0.6, seed: hash(r, c, 7),
+        });
+      }
+    }
+  }
+
+  // Character + colour for every cell depend on the theme.
+  function applyTheme() {
+    const dark = theme === "dark";
+    host.dataset.theme = theme;
+    syncUI();
+    for (const cell of cells) {
+      const { lum, R, G, B } = cell;
+      // High contrast: shadows thin out, skin and highlights become bright solid glyphs.
+      const n = clamp((((theme === "dark" ? lum : 1 - lum) - 0.04) / 0.92 - 0.5) * tune.contrast + 0.5 + tune.bright, 0, 1);
+      // Dark hair still gets light strokes; edge characters get lighter so the outline dissolves.
+      const ink = clamp((0.2 + 0.8 * Math.pow(n, 0.85)) * (0.45 + 0.55 * cell.fade) * tune.density, 0, 1);
+      cell.ink = ink;
+      cell.ch = cell.wisp || RAMP[clamp(Math.round(ink * (RAMP.length - 1)), 0, RAMP.length - 1)];
+
+      // Colour: the photo's own colour, a little more saturated, at the brightness of the tone.
+      const grey = (R + G + B) / 3, sat = 1.35;
+      let r = grey + (R - grey) * sat, g = grey + (G - grey) * sat, b = grey + (B - grey) * sat;
+      const m = Math.max(r, g, b, 1);
+      const value = theme === "dark" ? 120 + ink * 135 : 110 - ink * 100;
+      r = clamp((r / m) * value, 0, 255) | 0; g = clamp((g / m) * value, 0, 255) | 0; b = clamp((b / m) * value, 0, 255) | 0;
+      cell.color = colorMode === "mono"
+        ? (dark ? `rgb(${(value * 0.3) | 0},${value | 0},${(value * 0.5) | 0})` : `rgb(${(value * 0.15) | 0},${(value * 0.15) | 0},${(value * 0.15) | 0})`)
+        : `rgb(${r},${g},${b})`;
+    }
+    // Film grain texture, made once.
+    grain = document.createElement("canvas");
+    grain.width = grain.height = 160;
+    const g = grain.getContext("2d");
+    const img = g.createImageData(160, 160);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = Math.random() * 255;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    grain = ctx.createPattern(grain, "repeat");
+  }
+
+  // Collect the cells inside each eye so we can blink and move the pupils.
+  function buildEyes() {
+    eyes = (settings.eyes || []).map((e) => {
+      const cx = e.x * cols, cy = e.y * rows, rx = (e.w * cols) / 2, ry = Math.max((e.h * rows) / 2, 1.5);
+      const list = [];
+      for (let r = Math.floor(cy - ry); r <= Math.ceil(cy + ry); r++) {
+        for (let c = Math.floor(cx - rx); c <= Math.ceil(cx + rx); c++) {
+          const cell = grid[r] && grid[r][c];
+          if (!cell) continue;
+          const u = (c - cx) / rx, v = (r - cy) / ry;
+          if (u * u + v * v <= 1) { cell.eye = { u, v }; list.push(cell); }
+        }
+      }
+      // Eyelid colour = skin just above the eye.
+      const lid = grid[Math.round(cy - ry - 1.5)]?.[Math.round(cx)] || list[0];
+      for (const cell of list) cell.eye.lid = lid;
+      return { cells: list, cx, cy, rx, ry };
+    });
+  }
+
+  // 0 = open, 1 = closed. Blinks every few seconds, sometimes twice.
+  function blinkAmount(t) {
+    const period = 4.2;
+    const n = Math.floor(t / period);
+    const local = t - n * period - hash(n, 3) * 1.5;
+    const one = (x) => (x > 0 && x < 0.22 ? Math.sin((x / 0.22) * Math.PI) : 0);
+    return Math.max(one(local), hash(n, 9) > 0.7 ? one(local - 0.3) : 0);
+  }
+
+  // ---------- Draw one frame ----------
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const W = stage.w, H = stage.h;
+    if (lastNow === null) lastNow = now;
+    clock += Math.min((now - lastNow) / 1000, 0.1) * speed;   // speed 0 = paused
+    lastNow = now;
+    const t = clock;
+    const motion = calib && !calib.done ? 0 : reduceMotion ? 0.2 : 1;   // hold still during set-up
+    const dark = theme === "dark";
+    const S = stage;
+
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(S.x, S.y, S.w, S.h); ctx.clip();
+    ctx.fillStyle = dark ? "#050505" : "#f2f2f2";
+    ctx.fillRect(S.x, S.y, S.w, S.h);
+    if (!cells.length) { ctx.restore(); return; }
+
+    // Smooth mouse: glide toward the pointer, fade in/out.
+    mouse.sx += (mouse.x - mouse.sx) * 0.14;
+    mouse.sy += (mouse.y - mouse.sy) * 0.14;
+    mouse.presence += ((mouse.active ? 1 : 0) - mouse.presence) * 0.06;
+
+    drawBackdrop(t, motion, dark);
+
+    // Camera: starts close on the eyes and pulls back during the reveal,
+    // then keeps a slow drift and gentle push-in.
+    const face = settings.face || { x: 0.5, y: 0.35 };
+    const eyeY = eyes.length ? eyes[0].cy / rows : face.y;
+    const intro = easeOut(t / (REVEAL_SECONDS + 1.6));
+    const fx = offsetX + face.x * cols * cellW;
+    const fy = offsetY + (eyeY + (face.y - eyeY) * intro) * rows * cellH;
+    const zoom = (1 + (1 - intro) * 0.9 * motion) *
+                 (1 + motion * 0.05 * smooth(REVEAL_SECONDS, REVEAL_SECONDS + 5, t) * (0.5 - 0.5 * Math.cos(t * 0.14)));
+    const driftX = Math.sin(t * 0.21) * 8 * motion, driftY = Math.cos(t * 0.17) * 5 * motion;
+    const breathe = Math.sin(t * 1.25) * motion;  // ~12 breaths a minute
+    ctx.save();
+    ctx.translate(fx + driftX, fy + driftY);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-fx, -fy);
+
+    // Screen → portrait space (so the cursor lines up even while zoomed).
+    const toWorld = (sx, sy) => [(sx - fx - driftX) / zoom + fx, (sy - fy - driftY) / zoom + fy];
+    const [mx, my] = toWorld(mouse.sx, mouse.sy);
+    const R = mouseRadius / zoom, pres = mouse.presence;
+
+    // Soft spotlight under the cursor.
+    if (pres > 0.01) {
+      const spot = ctx.createRadialGradient(mx, my, 0, mx, my, R * 1.3);
+      spot.addColorStop(0, dark ? `rgba(255,255,255,${0.12 * pres})` : `rgba(255,255,255,${0.5 * pres})`);
+      spot.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = spot;
+      ctx.fillRect(mx - R * 1.3, my - R * 1.3, R * 2.6, R * 2.6);
+    }
+
+    // Eyes follow the cursor (or wander when idle).
+    const eyeMidX = offsetX + (eyes.length ? eyes.reduce((s, e) => s + e.cx, 0) / eyes.length : 0) * cellW;
+    const eyeMidY = offsetY + (eyes.length ? eyes[0].cy : 0) * cellH;
+    const wanderX = Math.sin(t * 0.4) * 0.4, wanderY = Math.sin(t * 0.3) * 0.2;
+    const targetX = wanderX + (clamp((mx - eyeMidX) / 300, -1, 1) - wanderX) * pres;
+    const targetY = wanderY + (clamp((my - eyeMidY) / 300, -1, 1) - wanderY) * pres;
+    gaze.x += (targetX - gaze.x) * 0.08; gaze.y += (targetY - gaze.y) * 0.08;
+    const blink = blinkAmount(t);
+    const wind = settings.wind || { x: 1, y: 0 };
+    const chestX = offsetX + cols * cellW * 0.5;
+
+    for (let i = ripples.length - 1; i >= 0; i--) if (t - ripples[i].t > 2.5) ripples.splice(i, 1);
+    const rippleWorld = ripples.map((rp) => { const [x, y] = toWorld(rp.x, rp.y); return { x, y, age: t - rp.t }; });
+
+    ctx.font = `bold ${cellH * 1.1}px ${FONT}`;
+    ctx.textBaseline = "top";
+    let lastStyle = "";
+    const glowing = [];   // characters to re-draw with a light overlay
+
+    for (const cell of cells) {
+      // Reveal: characters scramble, then settle into place.
+      const p = (t - cell.delay) / 0.7;
+      if (p <= 0) continue;
+      let ch = cell.ch, color = cell.color, alpha = cell.fade;
+      if (p < 1) {
+        alpha *= p;
+        ch = SCRAMBLE[(Math.floor(t * 30 + cell.seed * 100)) % SCRAMBLE.length];
+      }
+
+      let x = offsetX + cell.c * cellW;
+      let y = offsetY + cell.r * cellH;
+      let glow = 0;
+
+      // Shoulders rise and fall a little with each breath.
+      // Breathing moves the whole lower body: the chest rises, widens slightly and settles,
+      // and the shoulders sway a touch from side to side.
+      const lower = smooth(0.45, 1, cell.body);
+      y -= breathe * 3.2 * lower;
+      x += (x - chestX) * 0.006 * breathe * lower + Math.sin(t * 0.55) * 1.6 * lower * motion;
+
+      // Hair sways like it is caught in a soft breeze.
+      // Hair: gusts push the strands that catch the wind in the wind's direction,
+      // then they settle back. The push grows toward the tips.
+      if (cell.hair) {
+        const w = cell.hair * motion * cell.sAmp;
+        const sp = cell.sSpeed, ph = cell.sPhase;
+        const gust = Math.pow(0.5 + 0.5 * Math.sin(t * sp + ph - cell.r * 0.09), 2);   // 0..1
+        const flutter = Math.sin(t * sp * 3.1 + cell.r * 0.35 + ph * 2) * 0.25;
+        x += (wind.x * gust * 2.4 + flutter) * w * cellW;
+        y += (wind.y * gust * 2.4) * w * cellH * 0.6;
+      }
+
+      // Fingers: a dark gap between them, a brighter core, and a glint that runs
+      // from knuckle to fingertip, one finger after another.
+      if (cell.finger !== undefined && p >= 1) {
+        if (cell.crease) { ch = ":"; alpha *= 0.5; }
+        else {
+          if (cell.core) ch = "@";
+          const wave = (t * 0.7 - cell.finger * 0.18) % 2.5;         // each finger a little later
+          const glint = 1 - Math.abs(wave * 1.6 - cell.along) * 4;      // bright spot sliding along
+          glow = Math.max(glow, cell.core ? 0.25 : 0.1, glint > 0 ? glint * 0.9 : 0);
+        }
+      }
+
+      // Eyes: move pupils toward the gaze, close the lids when blinking.
+      if (cell.eye && p >= 1) {
+        const src = grid[cell.r - Math.round(gaze.y)]?.[cell.c - Math.round(gaze.x * 2)];
+        if (src && src.eye && Math.abs(cell.eye.u) < 0.85) { ch = src.ch; color = src.color; }
+        const lidLine = -1 + 2.2 * blink;   // lid moves from top (-1) to bottom
+        if (cell.eye.v < lidLine - 0.35) { ch = cell.eye.lid.ch; color = cell.eye.lid.color; }
+        else if (cell.eye.v < lidLine + 0.35 && blink > 0.05) { ch = "-"; color = dark ? "#2a2a2a" : "#111"; }
+      }
+
+      // Cursor: soft water-like ripples that keep rolling outward from the pointer.
+      if (pres > 0.01) {
+        const dx = x - mx, dy = y - my, d2 = dx * dx + dy * dy;
+        if (d2 < R * R) {
+          const d = Math.sqrt(d2) || 1;
+          const f = Math.pow(1 - d2 / (R * R), 2) * pres;        // fades out toward the edge
+          const wave = Math.sin(d * 0.09 - t * 6);               // rings moving outward
+          const push = wave * f * 4.5 * motion;                  // small, subtle movement
+          x += (dx / d) * push; y += (dy / d) * push;
+          glow = Math.max(0, wave) * f * 0.6;                   // crests catch the light
+        }
+      }
+
+      // Click ripples: an expanding ring that lifts and lights the characters.
+      for (const rp of rippleWorld) {
+        const radius = rp.age * 420;
+        const rdx = x - rp.x, rdy = y - rp.y, rd = Math.hypot(rdx, rdy);
+        const band = 1 - Math.abs(rd - radius) / 50;
+        if (band > 0) {
+          const k = band * band * (1 - rp.age / 2.5);
+          x += (rdx / (rd || 1)) * k * 10; y += (rdy / (rd || 1)) * k * 10;
+          glow = Math.max(glow, k);
+        }
+      }
+
+      // Shimmer: a few random characters twinkle each moment.
+      if (p >= 1 && hash(cell.c, cell.r, Math.floor(t * 4)) > 0.996) glow = Math.max(glow, 0.6);
+
+      if (ch === " ") continue;
+      if (color + alpha !== lastStyle) {
+        ctx.fillStyle = color; ctx.globalAlpha = alpha; lastStyle = color + alpha;
+      }
+      ctx.fillText(ch, x, y);
+      if (glow > 0.03) glowing.push(ch, x, y, glow * cell.fade);
+    }
+
+    // Light overlay for glowing characters: fades smoothly with the glow amount.
+    ctx.fillStyle = dark ? "#ffffff" : "#000000";
+    for (let i = 0; i < glowing.length; i += 4) {
+      ctx.globalAlpha = Math.min(1, glowing[i + 3] * 0.8);
+      ctx.fillText(glowing[i], glowing[i + 1], glowing[i + 2]);
+    }
+    ctx.globalAlpha = 1;
+
+    if (debug) {   // press D to check eye/face positions against the photo
+      ctx.globalAlpha = 0.4;
+      ctx.drawImage(image, offsetX, offsetY, cols * cellW, rows * cellH);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = "lime"; ctx.lineWidth = 1;
+      const f = settings.face || {};
+      ctx.beginPath();
+      ctx.ellipse(offsetX + f.x * cols * cellW, offsetY + f.y * rows * cellH, f.w * cols * cellW, f.h * rows * cellH, 0, 0, 6.29);
+      for (const e of eyes) { ctx.moveTo(offsetX + (e.cx + e.rx) * cellW, offsetY + e.cy * cellH); ctx.ellipse(offsetX + e.cx * cellW, offsetY + e.cy * cellH, e.rx * cellW, e.ry * cellH, 0, 0, 6.29); }
+      for (const poly of settings.body || []) {
+        poly.forEach(([hx, hy], i) => ctx[i ? "lineTo" : "moveTo"](offsetX + hx * cols * cellW, offsetY + hy * rows * cellH));
+        ctx.closePath();
+      }
+      for (const line of settings.fingers || []) {
+        line.forEach(([hx, hy], i) => ctx[i ? "lineTo" : "moveTo"](offsetX + hx * cols * cellW, offsetY + hy * rows * cellH));
+      }
+      if (settings.hand) {
+        settings.hand.forEach(([hx, hy], i) => ctx[i ? "lineTo" : "moveTo"](offsetX + hx * cols * cellW, offsetY + hy * rows * cellH));
+        ctx.closePath();
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    if (dark) drawBloom(W, H);
+    drawLens(t, dark);
+    ctx.restore();
+  }
+
+  // Faint drifting ASCII "fog" behind the portrait, brighter inside a beam of light.
+  function drawBackdrop(t, motion, dark) {
+    const S = stage;
+    ctx.font = `${bg.h * 0.95}px ${FONT}`;
+    ctx.textBaseline = "top";
+    ctx.fillStyle = dark ? "rgb(200,200,200)" : "rgb(90,90,90)";
+    const tm = t * motion;
+    const fade = smooth(0, 1.5, t);
+    for (let r = 0; r < bg.rows; r++) {
+      for (let c = 0; c < bg.cols; c++) {
+        if (bg.skip[r * bg.cols + c]) continue;
+        // Layered waves = cheap smooth noise.
+        const n = Math.sin(c * 0.09 + tm * 0.35) + Math.sin(r * 0.15 - tm * 0.25 + c * 0.03) +
+                  Math.sin((c + r) * 0.05 + tm * 0.2);
+        const v = (n + 3) / 6;                                   // 0..1
+        // Diagonal beam from the top-left corner.
+        const u = c / bg.cols, w = r / bg.rows;
+        const beam = Math.exp(-Math.pow((u - 0.15 - w * 0.55) * 4.2, 2)) * (1 - w * 0.5);
+        const level = v * (0.35 + beam * 0.9);
+        if (level < 0.26) continue;
+        ctx.globalAlpha = fade * clamp((level - 0.26) * (dark ? 0.9 : 0.6), 0, 0.45);
+        ctx.fillText(BG_RAMP[clamp(Math.floor(level * BG_RAMP.length), 1, BG_RAMP.length - 1)], S.x + c * bg.w, S.y + r * bg.h);
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // Floating dust motes.
+    ctx.fillStyle = dark ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.2)";
+    for (const d of dust) {
+      const x = S.x + ((d.x + t * 0.004 * d.s) % 1) * S.w;
+      const y = S.y + ((d.y - t * 0.006 * d.s + 1) % 1) * S.h + Math.sin(t * 0.5 + d.p) * 8;
+      ctx.fillRect(x, y, d.s * 1.8, d.s * 1.8);
+    }
+  }
+
+  // Glow: a blurred copy of the frame added on top, so the white characters bloom
+  // like a bright screen. Done at low resolution so it stays fast.
+  const bloom = document.createElement("canvas");
+  const bctx = bloom.getContext("2d");
+  function drawBloom(W, H) {
+    const bw = Math.ceil(W / 3), bh = Math.ceil(H / 3);
+    if (bloom.width !== bw || bloom.height !== bh) { bloom.width = bw; bloom.height = bh; }
+    bctx.drawImage(canvas, 0, 0, bloom.width, bloom.height);
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = 0.6;
+    ctx.filter = "blur(5px)";
+    ctx.drawImage(bloom, 0, 0, W, H);
+    ctx.restore();
+  }
+
+  // Finishing touches over the whole frame: vignette, film grain, fade from black.
+  function drawLens(t, dark) {
+    const S = stage, cx = S.x + S.w / 2, cy = S.y + S.h / 2;
+    const vig = ctx.createRadialGradient(cx, cy, S.h * 0.45, cx, cy, S.w * 0.66);
+    vig.addColorStop(0, "rgba(0,0,0,0)");
+    vig.addColorStop(1, dark ? "rgba(0,0,0,0.6)" : "rgba(0,0,0,0.25)");
+    ctx.fillStyle = vig;
+    ctx.fillRect(S.x, S.y, S.w, S.h);
+
+    if (grain) {
+      ctx.save();
+      ctx.globalAlpha = dark ? 0.05 : 0.06;
+      ctx.globalCompositeOperation = "overlay";
+      ctx.translate(Math.random() * 160, Math.random() * 160);
+      ctx.fillStyle = grain;
+      ctx.fillRect(S.x - 160, S.y - 160, S.w + 160, S.h + 160);
+      ctx.restore();
+    }
+
+    const fadeIn = 1 - smooth(0, 1.2, t);
+    if (fadeIn > 0) { ctx.fillStyle = `rgba(0,0,0,${fadeIn})`; ctx.fillRect(S.x, S.y, S.w, S.h); }
+  }
+
+  // ---------- Loading photos ----------
+  function load(src, newSettings) {
+    const img = new Image();
+    img.onload = () => {
+      image = img;
+      if (newSettings) settings = newSettings;
+      clock = 0; lastNow = null;
+      original.src = img.src; original.classList.add("show");
+      workspace.hidden = false;
+      if (welcome) welcome.hidden = true;
+      scheduleBuild();
+    };
+    img.src = src;
+  }
+
+  // ---------- Choosing a photo in the browser ----------
+  // Nothing is uploaded anywhere: the photo is read and drawn right here on your computer.
+  const welcome = document.getElementById("welcome");
+  const toast = document.getElementById("toast");
+  const showToast = (html) => { toast.innerHTML = html; toast.hidden = !html; };
+
+  function loadFile(file) {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      showToast("That file isn't an image. Please choose a JPG, PNG, WEBP or GIF.");
+      setTimeout(() => showToast(""), 4000);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      // A new photo: keep the wind/clothing defaults, but eyes and hand are unknown until set up.
+      const base = window.PORTRAIT_SETTINGS || {};
+      load(reader.result, { face: base.face || { x: 0.5, y: 0.42, w: 0.18, h: 0.28 }, wind: base.wind });
+      if (welcome) welcome.hidden = true;
+      showToast("Photo loaded. Press <b>C</b> and click your eyes and chin to switch on blinking and eye-tracking.");
+      setTimeout(() => { if (!calib) showToast(""); }, 8000);
+    };
+    reader.readAsDataURL(file);
+  }
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("drop", (e) => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); });
+  const picker = document.getElementById("picker");
+  if (picker) picker.addEventListener("change", () => loadFile(picker.files[0]));
+
+  // ---------- Set-up mode (press C): click left eye, right eye, chin ----------
+  let calib = null;
+  const CALIB_STEPS = ["the centre of the eye on the <b>left</b> of the screen",
+                       "the centre of the eye on the <b>right</b> of the screen",
+                       "the <b>bottom of the chin</b>"];
+  function startCalib() {
+    if (!image) return;
+    calib = { pts: [] };
+    clock = 60;   // skip the intro so the camera stands still
+    showToast(`Set-up 1/3: click ${CALIB_STEPS[0]}. <i>(Esc to cancel)</i>`);
+  }
+  function calibClick(x, y) {
+    // The camera is still during set-up, so screen → photo is a simple mapping.
+    calib.pts.push([(x - offsetX) / (cols * cellW), (y - offsetY) / (rows * cellH)]);
+    const n = calib.pts.length;
+    if (n < 3) { showToast(`Set-up ${n + 1}/3: click ${CALIB_STEPS[n]}.`); return; }
+    const [[lx, ly], [rx, ry], [, chinY]] = calib.pts;
+    const dx = Math.abs(rx - lx), eyeY = (ly + ry) / 2, aspect = image.width / image.height;
+    const r3 = (v) => Math.round(v * 1000) / 1000;
+    const ew = r3(dx * 0.45), eh = r3(dx * 0.45 * aspect * 0.42);
+    const eyesSet = [{ x: r3(lx), y: r3(ly), w: ew, h: eh }, { x: r3(rx), y: r3(ry), w: ew, h: eh }];
+    const faceSet = { x: r3((lx + rx) / 2), y: r3(eyeY + (chinY - eyeY) * 0.25), w: r3(dx), h: r3((chinY - eyeY) * 0.83) };
+    settings = Object.assign({}, settings, { eyes: eyesSet, face: faceSet });
+    calib = null;
+    build();
+    const code = `eyes: [\n    ${JSON.stringify(eyesSet[0])},\n    ${JSON.stringify(eyesSet[1])}\n  ],\n  face: ${JSON.stringify(faceSet)},`
+      .replace(/"(\w+)":/g, "$1: ").replace(/,(?=\w)/g, ", ");
+    if (navigator.clipboard) navigator.clipboard.writeText(code).catch(() => {});
+    showToast(`Done! Blinking and eye-tracking are on. To keep these, paste into the settings in
+      the <b>settings</b> block in index.html, replacing the eyes/face lines:<pre>${code}</pre>
+      <i>Press D to check the green shapes. Click anywhere to close.</i>`);
+    calib = { done: true };
+  }
+
+  // ---------- Interaction ----------
+  const setMouse = (x, y) => {
+    if (!mouse.active && mouse.presence < 0.05) { mouse.sx = x; mouse.sy = y; }  // no swoop in from far away
+    mouse.x = x; mouse.y = y; mouse.active = true;
+  };
+  // Pointer positions are measured from the portrait panel, not the window.
+  const local = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  canvas.addEventListener("pointermove", (e) => { const [x, y] = local(e); setMouse(x, y); });
+  canvas.addEventListener("pointerleave", () => { mouse.active = false; });
+  window.addEventListener("blur", () => { mouse.active = false; });
+  canvas.addEventListener("pointerdown", (e) => {
+    const [x, y] = local(e);
+    if (calib && calib.done) { calib = null; showToast(""); return; }
+    if (calib) { calibClick(x, y); return; }
+    setMouse(x, y);
+    ripples.push({ x, y, t: clock });
+  });
+  window.addEventListener("pointerdown", (e) => {   // clicking anywhere else closes the set-up result
+    if (calib && calib.done && !(e.target.closest && e.target.closest("#toast"))) { calib = null; showToast(""); }
+  });
+  window.addEventListener("keydown", (e) => {
+    const k = e.key.toLowerCase();
+    if (e.target.matches && e.target.matches("input, select, textarea") && k !== "escape") return;
+    if (k === "t") { theme = theme === "dark" ? "paper" : "dark"; localStorage.setItem("ascii-theme", theme); applyTheme(); }
+    if (k === "s") {   // save the current frame
+      const dpr = canvas.width / stage.w;
+      const out = document.createElement("canvas");
+      out.width = Math.round(stage.w * dpr); out.height = Math.round(stage.h * dpr);
+      out.getContext("2d").drawImage(canvas, stage.x * dpr, stage.y * dpr, out.width, out.height, 0, 0, out.width, out.height);
+      const a = document.createElement("a");
+      a.download = "animated-ascii-portrait.png"; a.href = out.toDataURL("image/png"); a.click();
+    }
+    if (k === "r") clock = 0;
+    if (k === "d") debug = !debug;
+    if (k === "c") startCalib();
+    if (k === "escape" && calib) { calib = null; showToast(""); }
+  });
+
+  // ---------- Studio controls (the panel under the portrait) ----------
+  const $ = (id) => document.getElementById(id);
+  const out = (id, text) => { const el = document.querySelector(`[data-out="${id}"]`); if (el) el.textContent = text; };
+  const CHARSETS = {
+    classic: "  .:-~=+*?!7%8@0",
+    minimal: "  .:-=+*#%@",
+    blocks: "  ░▒▓█",
+    dots: "  ·•●",
+    binary: " 01",
+  };
+  const loading = $("loading");
+  let buildTimer = 0;
+  // Rebuilding the characters takes a moment, so show a veil and let it paint first.
+  function scheduleBuild() {
+    clearTimeout(buildTimer);
+    if (!image) { build(); return; }
+    loading.hidden = false;
+    buildTimer = setTimeout(() => {
+      try { build(); }
+      finally { requestAnimationFrame(() => { loading.hidden = true; }); }   // always clear the veil
+    }, 60);
+  }
+  const range = (id, fmt, apply) => {
+    const el = $(id);
+    const paint = () => {
+      const pct = ((+el.value - +el.min) / (+el.max - +el.min)) * 100;
+      el.style.setProperty("--p", pct.toFixed(1) + "%");
+      out(id, fmt(+el.value));
+    };
+    el.addEventListener("input", () => { paint(); apply(+el.value); });
+    paint();
+  };
+  range("res", (v) => `${v} / 10`, (v) => { CHAR_SIZE = 16 - v * 0.8; scheduleBuild(); });
+  range("density", (v) => `${v.toFixed(2)}×`, (v) => { tune.density = v; applyTheme(); });
+  range("bright", (v) => (v > 0 ? "+" : "") + v.toFixed(2), (v) => { tune.bright = v; applyTheme(); });
+  range("contrast", (v) => `${v.toFixed(2)}×`, (v) => { tune.contrast = v; applyTheme(); });
+  range("speed", (v) => (v === 0 ? "Paused" : `${v.toFixed(2)}×`), (v) => { speed = v; });
+  $("charset").addEventListener("change", (e) => { RAMP = CHARSETS[e.target.value] || CHARSETS.classic; applyTheme(); });
+  document.querySelectorAll("[data-color]").forEach((b) => b.addEventListener("click", () => { colorMode = b.dataset.color; applyTheme(); }));
+  document.querySelectorAll("[data-bg]").forEach((b) => b.addEventListener("click", () => {
+    theme = b.dataset.bg; localStorage.setItem("ascii-theme", theme); applyTheme();
+  }));
+  function syncUI() {
+    document.querySelectorAll("[data-color]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.color === colorMode)));
+    document.querySelectorAll("[data-bg]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.bg === theme)));
+  }
+  function removePhoto() {
+    image = null; cells = []; grid = []; eyes = []; calib = null; ripples.length = 0;
+    original.removeAttribute("src"); original.classList.remove("show");
+    workspace.hidden = true;
+    if (welcome) welcome.hidden = false;
+    picker.value = "";
+    loading.hidden = true;
+    showToast("");
+  }
+  const press = (key) => () => window.dispatchEvent(new KeyboardEvent("keydown", { key }));
+  $("replace").addEventListener("click", () => picker.click());
+  $("remove").addEventListener("click", removePhoto);
+  $("save").addEventListener("click", press("s"));
+  $("reset").addEventListener("click", press("r"));
+  $("calib").addEventListener("click", press("c"));
+  // Re-layout whenever the panel changes size (window resize, rotation, or the panel appearing).
+  new ResizeObserver(() => scheduleBuild()).observe(host);
+  syncUI();
+
+    build();   // size the canvas right away, even before a photo is chosen
+  if (window.PORTRAIT_SRC) load(window.PORTRAIT_SRC);
+  else if (welcome) welcome.hidden = false;   // no photo yet: show the "choose a photo" screen
+  requestAnimationFrame(frame);
+})();
+  </script>
+
+  <script>
+(() => {
+  "use strict";
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // Drop zone: click, keyboard and drag feedback. The window-level drop handler loads the file.
+  const drop = document.getElementById("welcome");
+  const picker = document.getElementById("picker");
+  drop.addEventListener("click", () => picker.click());
+  drop.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); picker.click(); }
+  });
+  let depth = 0;
+  drop.addEventListener("dragenter", (e) => { e.preventDefault(); depth++; drop.classList.add("is-dragging"); });
+  drop.addEventListener("dragover", (e) => e.preventDefault());
+  drop.addEventListener("dragleave", () => { depth = Math.max(0, depth - 1); if (!depth) drop.classList.remove("is-dragging"); });
+  drop.addEventListener("drop", () => { depth = 0; drop.classList.remove("is-dragging"); });
+
+  // Staggered reveals as sections scroll into view.
+  const io = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) { e.target.classList.add("is-in"); io.unobserve(e.target); }
+  }, { threshold: 0.12 });
+  document.querySelectorAll("[data-reveal]").forEach((el) => io.observe(el));
+
+  // Floating sparks in the background.
+  const field = document.getElementById("sparks");
+  if (field && !reduce) {
+    for (let i = 0; i < 44; i++) {
+      const s = document.createElement("span");
+      s.className = "spark";
+      s.style.cssText = `left:${(Math.random() * 100).toFixed(1)}%;top:${(Math.random() * 100).toFixed(1)}%;` +
+        `--s:${(1 + Math.random() * 2.2).toFixed(1)}px;--d:${(6 + Math.random() * 10).toFixed(1)}s;--delay:${(-Math.random() * 12).toFixed(1)}s`;
+      field.appendChild(s);
+    }
+  }
+
+  // Hero preview: a head and shoulders shaded in characters, with a light band sweeping down it.
+  const pre = document.getElementById("hero-ascii");
+  if (pre) {
+    const W = 60, H = 30, RAMP = " .:-=+*#%@";
+    const rnd = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
+    const inside = (px, py, cx, cy, rx, ry) => ((px - cx) / rx) ** 2 + ((py - cy) / ry) ** 2;
+    const base = new Float32Array(W * H);
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        const px = (c - W / 2) * 0.5, py = r - H / 2 + 1;   // cells are about half as wide as they are tall
+        const face = inside(px, py, 0, -2.5, 7.2, 10);
+        const hair = inside(px, py, 0, -4.5, 10.2, 13.5);
+        const body = inside(px, py, 0, 17, 19, 12.5);
+        let v = rnd(c, r) > 0.988 ? 0.12 : 0;                                              // a few faint stars
+        if (body <= 1 && py > 4) v = 0.32 + 0.18 * (1 - body);                             // shoulders
+        if (hair <= 1 && face > 1) v = 0.2 + 0.22 * Math.abs(Math.sin(px * 2.1 + py * 0.35)); // hair strands
+        if (face <= 1) {
+          const lit = 0.85 - 0.3 * (px / 7.2) - 0.25 * ((py + 2.5) / 10);
+          v = Math.max(0.3, Math.min(0.95, lit));
+          if (inside(px, py, -3.1, -1.6, 1.7, 0.85) <= 1 || inside(px, py, 3.1, -1.6, 1.7, 0.85) <= 1) v = 0.03; // eyes
+          if (inside(px, py, 0, 5.5, 2.6, 0.7) <= 1) v = 0.18;                                                   // mouth
+        }
+        base[r * W + c] = v;
+      }
+    }
+    const render = (t) => {
+      const band = ((t * 4) % (H + 10)) - 5;
+      let text = "";
+      for (let r = 0; r < H; r++) {
+        for (let c = 0; c < W; c++) {
+          let v = base[r * W + c];
+          const d = r - band;
+          v += Math.exp(-(d * d) / 6) * 0.35;                                             // light band
+          if (rnd(c + 1, r * 3 + Math.floor(t * 6)) > 0.992) v = rnd(c, Math.floor(t * 10)); // flicker
+          const k = Math.max(0, Math.min(RAMP.length - 1, Math.round(Math.min(v, 1) * (RAMP.length - 1))));
+          text += RAMP[k];
+        }
+        text += "\n";
+      }
+      pre.textContent = text;
+    };
+    render(0);
+    if (!reduce) {
+      const start = performance.now();
+      setInterval(() => render((performance.now() - start) / 1000), 90);
+    }
+  }
+})();
+  </script>
+</body>
+</html>
