@@ -321,6 +321,10 @@ select {
 }
 select:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 
+.export-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.export-len { display: inline-flex; align-items: center; gap: 8px; font: 600 13px/1 var(--sans); color: var(--muted); }
+.export-len select { width: auto; padding: 9px 12px; }
+
 /* ---------- Toast ---------- */
 #toast {
   position: fixed; left: 50%; bottom: 24px; z-index: 100; transform: translateX(-50%);
@@ -545,6 +549,21 @@ footer a:hover { color: var(--text); }
                 <button class="btn small ghost" id="reset" type="button">Restart (R)</button>
                 <button class="btn small ghost" id="save" type="button">Save PNG (S)</button>
               </div>
+            </div>
+            <div class="ctrl ctrl-wide">
+              <span class="ctrl-head">Export animation</span>
+              <div class="export-row">
+                <label class="export-len"><span>Length</span>
+                  <select id="export-len">
+                    <option value="4">4 seconds</option>
+                    <option value="6" selected>6 seconds</option>
+                    <option value="8">8 seconds</option>
+                  </select>
+                </label>
+                <button class="btn small" id="gif" type="button" data-export>Download GIF</button>
+                <button class="btn small" id="video" type="button" data-export>Download video</button>
+              </div>
+              <p class="hint" id="export-status" aria-live="polite">Restarts the reveal and records it. GIF works everywhere. Video is MP4 or WebM, depending on your browser.</p>
             </div>
           </div>
         </div>
@@ -1566,6 +1585,232 @@ window.PORTRAIT_SRC = "";
   $("save").addEventListener("click", press("s"));
   $("reset").addEventListener("click", press("r"));
   $("calib").addEventListener("click", press("c"));
+  // ---------- Export: GIF and video of the animation ----------
+  const exportBtns = () => document.querySelectorAll("[data-export]");
+  const exportStatus = $("export-status");
+  const exportHint = exportStatus.textContent;
+  let exporting = false;
+  const restartClock = () => { clock = 0; lastNow = null; };
+  const exportSeconds = () => +$("export-len").value;
+  function saveBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+  function exportGuard() {
+    if (exporting) return false;
+    if (!image || !cells.length) {
+      showToast("Choose a photo first, then export its animation.");
+      setTimeout(() => showToast(""), 3500);
+      return false;
+    }
+    if (speed === 0) {
+      showToast("The animation is paused. Set the animation speed above 0 to record it.");
+      setTimeout(() => showToast(""), 4500);
+      return false;
+    }
+    return true;
+  }
+  function setExporting(on, text) {
+    exporting = on;
+    exportBtns().forEach((b) => (b.disabled = on));
+    exportStatus.textContent = text || exportHint;
+  }
+  // Shows a live counter while recording. Returns a function that stops it.
+  function trackProgress(startMs, secs, label) {
+    const tick = setInterval(() => {
+      const s = Math.min(secs, (performance.now() - startMs) / 1000);
+      exportStatus.textContent = `${label}… ${s.toFixed(1)} / ${secs}s`;
+    }, 200);
+    return () => clearInterval(tick);
+  }
+
+  // Video: the browser records the canvas itself (MP4 where supported, otherwise WebM).
+  function recordVideo() {
+    if (!exportGuard()) return;
+    const types = ["video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+    const type = window.MediaRecorder && canvas.captureStream
+      ? types.find((t) => MediaRecorder.isTypeSupported(t)) : null;
+    if (!type) {
+      showToast("Video recording isn't supported in this browser. Try the GIF instead.");
+      setTimeout(() => showToast(""), 4500);
+      return;
+    }
+    const secs = exportSeconds();
+    const chunks = [];
+    let stopTrack = () => {};
+    const rec = new MediaRecorder(canvas.captureStream(30), { mimeType: type, videoBitsPerSecond: 8000000 });
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      stopTrack();
+      const ext = type.startsWith("video/mp4") ? "mp4" : "webm";
+      saveBlob(new Blob(chunks, { type: type.split(";")[0] }), `ascii-portrait.${ext}`);
+      setExporting(false, "Video saved.");
+    };
+    setExporting(true, "Recording video…");
+    restartClock();
+    stopTrack = trackProgress(performance.now(), secs, "Recording video");
+    rec.start(250);
+    setTimeout(() => rec.stop(), secs * 1000);
+  }
+
+  // GIF: sample the canvas at 10 frames a second, then encode with a palette built from the frames.
+  function recordGif() {
+    if (!exportGuard()) return;
+    const secs = exportSeconds();
+    const gw = Math.min(360, canvas.width) & ~1;
+    const gh = Math.max(2, Math.round((canvas.height * gw) / canvas.width) & ~1);
+    const off = document.createElement("canvas");
+    off.width = gw; off.height = gh;
+    const octx = off.getContext("2d", { willReadFrequently: true });
+    const frames = [], times = [];
+    const grab = () => {
+      octx.drawImage(canvas, 0, 0, gw, gh);
+      const rgba = octx.getImageData(0, 0, gw, gh).data;
+      const rgb = new Uint8Array(gw * gh * 3);
+      for (let i = 0, j = 0; i < rgb.length; i += 3, j += 4) { rgb[i] = rgba[j]; rgb[i + 1] = rgba[j + 1]; rgb[i + 2] = rgba[j + 2]; }
+      return rgb;
+    };
+    setExporting(true, "Recording GIF…");
+    restartClock();
+    const startMs = performance.now();
+    const stopTrack = trackProgress(startMs, secs, "Recording GIF");
+    const timer = setInterval(() => {
+      frames.push(grab());
+      times.push(performance.now() - startMs);
+    }, 100);
+    setTimeout(() => {
+      clearInterval(timer);
+      stopTrack();
+      if (!frames.length) { setExporting(false, "Nothing was recorded. Please try again."); return; }
+      setExporting(true, "Encoding GIF…");
+      setTimeout(() => {   // let the status text paint before the heavy work
+        const palette = medianCut(frames, 256);
+        const indexed = frames.map((rgb) => indexFrame(rgb, palette));
+        const delays = times.map((t, i) => {
+          const next = i + 1 < times.length ? times[i + 1] : secs * 1000;
+          return Math.max(2, Math.round((next - t) / 10));   // GIF delays are in hundredths of a second
+        });
+        saveBlob(new Blob([encodeGif(gw, gh, palette, indexed, delays)], { type: "image/gif" }), "ascii-portrait.gif");
+        setExporting(false, "GIF saved.");
+      }, 30);
+    }, secs * 1000);
+  }
+
+  // Median cut: split the colour cloud of the frames into 256 boxes and average each one.
+  function medianCut(frames, colours) {
+    const total = frames.reduce((n, f) => n + f.length / 3, 0);
+    const step = Math.max(1, Math.ceil(total / 40000));
+    const pts = [];
+    let k = 0;
+    for (const f of frames) for (let i = 0; i < f.length; i += 3, k++) {
+      if (k % step === 0) pts.push([f[i], f[i + 1], f[i + 2]]);
+    }
+    const boxes = [pts];
+    while (boxes.length < colours) {
+      let pick = -1, best = 0, pickCh = 0;
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i];
+        if (b.length < 2) continue;
+        const lo = [255, 255, 255], hi = [0, 0, 0];
+        for (const p of b) for (let c = 0; c < 3; c++) { if (p[c] < lo[c]) lo[c] = p[c]; if (p[c] > hi[c]) hi[c] = p[c]; }
+        const range = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+        const score = Math.max(...range) * b.length;
+        if (score > best) { best = score; pick = i; pickCh = range.indexOf(Math.max(...range)); }
+      }
+      if (pick < 0) break;
+      const b = boxes[pick];
+      b.sort((x, y) => x[pickCh] - y[pickCh]);
+      const mid = b.length >> 1;
+      boxes.splice(pick, 1, b.slice(0, mid), b.slice(mid));
+    }
+    const pal = new Uint8Array(colours * 3);
+    boxes.forEach((b, i) => {
+      if (i >= colours || !b.length) return;
+      let r = 0, g = 0, bl = 0;
+      for (const p of b) { r += p[0]; g += p[1]; bl += p[2]; }
+      pal[i * 3] = Math.round(r / b.length); pal[i * 3 + 1] = Math.round(g / b.length); pal[i * 3 + 2] = Math.round(bl / b.length);
+    });
+    return pal;
+  }
+  // Map each pixel to its nearest palette colour (cached by 5-bit colour, so it stays fast).
+  function indexFrame(rgb, pal) {
+    const idx = new Uint8Array(rgb.length / 3);
+    const cache = new Map();
+    for (let i = 0, j = 0; i < idx.length; i++, j += 3) {
+      const key = ((rgb[j] >> 3) << 10) | ((rgb[j + 1] >> 3) << 5) | (rgb[j + 2] >> 3);
+      let k = cache.get(key);
+      if (k === undefined) {
+        let bestD = Infinity; k = 0;
+        for (let c = 0; c < pal.length; c += 3) {
+          const dr = pal[c] - rgb[j], dg = pal[c + 1] - rgb[j + 1], db = pal[c + 2] - rgb[j + 2];
+          const d = dr * dr + dg * dg + db * db;
+          if (d < bestD) { bestD = d; k = c / 3; }
+        }
+        cache.set(key, k);
+      }
+      idx[i] = k;
+    }
+    return idx;
+  }
+  // LZW compression as used by GIF (minimum code size 8).
+  function lzw(indices) {
+    const clear = 256, eoi = 257;
+    const out = [];
+    let codeSize = 9, next = 258, buf = 0, bits = 0;
+    const dict = new Map();
+    const emit = (code) => {
+      buf |= code << bits; bits += codeSize;
+      while (bits >= 8) { out.push(buf & 255); buf >>>= 8; bits -= 8; }
+    };
+    emit(clear);
+    let prefix = indices[0];
+    for (let i = 1; i < indices.length; i++) {
+      const k = indices[i], key = prefix * 256 + k;
+      const got = dict.get(key);
+      if (got !== undefined) { prefix = got; continue; }
+      emit(prefix);
+      if (next < 4096) {
+        dict.set(key, next++);
+        if (next > (1 << codeSize) && codeSize < 12) codeSize++;   // decoders run one entry behind
+      } else {
+        emit(clear); dict.clear(); next = 258; codeSize = 9;
+      }
+      prefix = k;
+    }
+    emit(prefix); emit(eoi);
+    if (bits > 0) out.push(buf & 255);
+    return out;
+  }
+  // Assemble a looping GIF89a file from indexed frames.
+  function encodeGif(w, h, pal, frames, delays) {
+    const out = [];
+    const str = (s) => { for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i)); };
+    const u16 = (v) => out.push(v & 255, (v >> 8) & 255);
+    str("GIF89a"); u16(w); u16(h);
+    out.push(0xF7, 0, 0);                              // global palette of 256 colours
+    for (let i = 0; i < 768; i++) out.push(pal[i]);
+    out.push(0x21, 0xFF, 0x0B); str("NETSCAPE2.0"); out.push(0x03, 0x01, 0x00, 0x00, 0x00);   // loop forever
+    frames.forEach((idx, f) => {
+      out.push(0x21, 0xF9, 0x04, 0x00); u16(delays[f]); out.push(0x00, 0x00);                 // frame delay
+      out.push(0x2C); u16(0); u16(0); u16(w); u16(h); out.push(0x00);                         // image
+      out.push(8);
+      const data = lzw(idx);
+      for (let p = 0; p < data.length; p += 255) {
+        const end = Math.min(p + 255, data.length);
+        out.push(end - p);
+        for (let q = p; q < end; q++) out.push(data[q]);
+      }
+      out.push(0x00);
+    });
+    out.push(0x3B);
+    return new Uint8Array(out);
+  }
+  $("gif").addEventListener("click", recordGif);
+  $("video").addEventListener("click", recordVideo);
+
   // Re-layout whenever the panel changes size (window resize, rotation, or the panel appearing).
   new ResizeObserver(() => scheduleBuild()).observe(host);
   syncUI();
